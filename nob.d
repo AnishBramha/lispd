@@ -1,31 +1,67 @@
-import std.stdio: stderr, writeln;
+import std.stdio: stderr;
 import core.stdc.stdlib: exit;
+import std.file: timeLastModified, exists, rmdirRecurse;
+import std.algorithm: canFind;
 
-enum dCompiler = "ldc2";
 enum exitFailure = 1;
 enum exitSuccess = 0;
 
+enum dCompiler = "ldc2";
+enum srcDir = "./src/";
+enum buildDir = "./build/";
+enum targetDir = "./target/";
+enum target = targetDir ~ "lispd";
 
 
 void main(string[] args) {
 
-    goRebuildYourself(args);
+    auto run = false, clean = false, clear = false;
 
-    if (!cmd([dCompiler, "main.d"])) exit(exitFailure);
-    if (!cmd(["./main"])) exit(exitFailure);
+    foreach (arg; args[1 .. $]) {
+
+        switch (arg) {
+            case "run":   run = true; break;
+            case "clean": clean = true; break;
+            case "clear": clear = true; clean = true; break;
+            default: break;
+        }
+    }
+
+    if (clean && buildDir.exists) {
+
+        stderr.writeln("REMOVE: ", buildDir);
+        buildDir.rmdirRecurse;
+    }
+
+    if (clear && targetDir.exists) {
+
+        stderr.writeln("REMOVE: ", targetDir);
+        targetDir.rmdirRecurse;
+    }
+
+    if (clean && !run)
+        exit(exitSuccess);
+
+    goRebuildYourself(args);
+    goRebuildProject();
+
+    if (run && !sync_cmd([target])) exit(exitFailure);
 }
 
 
 bool needsRebuild(string outputPath, string srcPath) {
 
-    import std.file: timeLastModified;
-    return timeLastModified(srcPath) > timeLastModified(outputPath);
+    if (!outputPath.exists) return true;
+
+    return srcPath.timeLastModified > outputPath.timeLastModified;
 }
 
 
 void goRebuildYourself(string[] args, string src = __FILE__) {
 
-    string bin = args[0];
+    import std.file: thisExePath;
+
+    string bin = thisExePath;
     if (!needsRebuild(bin, src)) return;
 
     string newName = bin ~ ".old";
@@ -34,7 +70,7 @@ void goRebuildYourself(string[] args, string src = __FILE__) {
     import std.file: rename, remove;
     rename(bin, newName);
 
-    if (!cmd([dCompiler, src])) {
+    if (!sync_cmd([dCompiler, src])) {
 
         stderr.writeln("RENAME: ", newName, " => ", bin);
         rename(newName, bin);
@@ -42,20 +78,65 @@ void goRebuildYourself(string[] args, string src = __FILE__) {
     }
 
     stderr.writeln("REMOVE: ", newName);
-    remove(newName);
+    newName.remove;
 
-    if (!cmd([bin])) exit(exitFailure);
+    if (!sync_cmd([bin] ~ args[1 .. $])) exit(exitFailure);
     exit(exitSuccess);
 }
 
 
-bool cmd(scope const(char[])[] args) {
+bool sync_cmd(scope const(char[])[] args) {
+
+    if (args.length == 0) return false;
 
     stderr.writeln("CMD: ", args);
 
     import std.process: spawnProcess, wait;
-    return wait(spawnProcess(args)) == 0;
+    return args.spawnProcess.wait == 0;
 }
+
+
+
+void goRebuildProject() {
+
+    import std.file: mkdirRecurse, dirEntries, SpanMode;
+    import std.algorithm: map, any;
+    import std.array: array, replace;
+    import std.path: buildPath, relativePath, stripExtension, dirSeparator;
+
+    srcDir.mkdirRecurse;
+    auto srcFiles = dirEntries(srcDir, "*.d", SpanMode.depth).map!(entry => entry.name).array;
+
+    if (target.exists) {
+
+        auto targetTime = target.timeLastModified;
+        if (!srcFiles.any!(srcFile => srcFile.timeLastModified > targetTime)) return;
+    }
+
+    if (srcFiles.length == 0) {
+
+        stderr.writeln("ERROR: no sources found in `", srcDir, "`");
+        exit(exitFailure);
+    }
+
+    buildDir.mkdirRecurse;
+
+    string[] objFiles;
+    foreach (srcFile; srcFiles) {
+
+        auto objName = srcFile.relativePath(srcDir).stripExtension.replace(dirSeparator, "_") ~ ".o";
+        auto objFile = buildPath(buildDir, objName);
+        objFiles ~= objFile;
+
+        if (objFile.exists && srcFile.timeLastModified <= objFile.timeLastModified) continue;
+
+        if (!sync_cmd([dCompiler, "-c", srcFile, "--of=" ~ objFile])) exit(exitFailure);
+    }
+
+    targetDir.mkdirRecurse;
+    if (!sync_cmd([dCompiler] ~ objFiles ~ ["--of=" ~ target])) exit(exitFailure);
+}
+
 
 
 
