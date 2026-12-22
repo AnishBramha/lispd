@@ -7,8 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
 
-[Unreleased]: https://github.com/AnishBramha/lispd/compare/
+- Lexer implementation with tokeniser, error reporter and unit tests
+
+[Unreleased]: https://github.com/AnishBramha/lispd/compare/0.1.0...HEAD
 
 
 
