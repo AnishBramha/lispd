@@ -1,7 +1,9 @@
 import std.stdio: stderr;
 import core.stdc.stdlib: exit;
-import std.file: timeLastModified, exists, rmdirRecurse;
-import std.algorithm: canFind;
+import std.file: timeLastModified, exists, rmdirRecurse, mkdirRecurse, dirEntries, SpanMode;
+import std.algorithm: canFind, map, any;
+import std.array: array, replace;
+import std.path: buildPath, relativePath, stripExtension, dirSeparator;
 
 enum exitFailure = 1;
 enum exitSuccess = 0;
@@ -11,19 +13,24 @@ enum srcDir = "./src/";
 enum buildDir = "./build/";
 enum targetDir = "./target/";
 enum target = targetDir ~ "lispd";
+enum testDir = "./tests/";
+enum testBuildDir = "./build/test/";
+enum testTarget = targetDir ~ "lispd_test";
 
 
 void main(string[] args) {
 
-    auto run = false, clean = false, clear = false;
+    auto run = false, clean = false, clear = false, test = false;
 
     foreach (arg; args[1 .. $]) {
 
         switch (arg) {
-            case "run":   run = true; break;
+
+            case "run"  : run = true;   break;
+            case "test" : test = true;  break;
+            case "clear": clear = true; goto case "clean";
             case "clean": clean = true; break;
-            case "clear": clear = true; clean = true; break;
-            default: break;
+            default     :               break;
         }
     }
 
@@ -43,6 +50,13 @@ void main(string[] args) {
         exit(exitSuccess);
 
     goRebuildYourself(args);
+
+    if (test) {
+
+        runTests();
+        return;
+    }
+
     goRebuildProject();
 
     if (run && !sync_cmd([target])) exit(exitFailure);
@@ -99,11 +113,6 @@ bool sync_cmd(scope const(char[])[] args) {
 
 void goRebuildProject() {
 
-    import std.file: mkdirRecurse, dirEntries, SpanMode;
-    import std.algorithm: map, any;
-    import std.array: array, replace;
-    import std.path: buildPath, relativePath, stripExtension, dirSeparator;
-
     srcDir.mkdirRecurse;
     auto srcFiles = dirEntries(srcDir, "*.d", SpanMode.depth).map!(entry => entry.name).array;
 
@@ -137,6 +146,39 @@ void goRebuildProject() {
     if (!sync_cmd([dCompiler] ~ objFiles ~ ["--of=" ~ target])) exit(exitFailure);
 }
 
+
+void runTests() {
+
+    string[] allFiles;
+
+    if (srcDir.exists)
+        allFiles ~= dirEntries(srcDir, "*.d", SpanMode.depth).map!(e => e.name).array;
+
+    if (testDir.exists)
+        allFiles ~= dirEntries(testDir, "*.d", SpanMode.depth).map!(e => e.name).array;
+
+    if (allFiles.length == 0) {
+
+        stderr.writeln("ERROR: no sources found for tests");
+        exit(exitFailure);
+    }
+
+    testBuildDir.mkdirRecurse;
+    targetDir.mkdirRecurse;
+
+    string[] cmd = [
+
+        dCompiler,
+        "-unittest",
+        "-main",
+        "-I" ~ srcDir,
+        "-od=" ~ testBuildDir,
+        "--of=" ~ testTarget,
+    ] ~ allFiles;
+
+    if (!sync_cmd(cmd)) exit(exitFailure);
+    if (!sync_cmd([testTarget])) exit(exitFailure);
+}
 
 
 

@@ -26,5 +26,7 @@ docs/
 # Code coverage
 *.lst
 
+# Misc
+.DS_Store
 
 
